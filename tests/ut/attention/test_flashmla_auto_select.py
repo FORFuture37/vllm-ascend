@@ -422,3 +422,18 @@ def test_request_split_requires_phase_for_each_active_row():
     )
     with pytest.raises(RuntimeError, match="is_prefilling does not cover the active request batch"):
         split_flashmla_requests(common)
+
+
+def test_pooled_draft_keeps_window_and_operator_checks(monkeypatch, flashmla_impl):
+    impl = flashmla_impl
+    impl.vllm_config.speculative_config = SimpleNamespace(method="dspark")
+    impl.sliding_window = 2048
+    monkeypatch.setattr(mla_v1, "use_component_major_mla_pd_layout", lambda _: False)
+    monkeypatch.setattr(mla_v1, "flashmla_supports_band", lambda _: True)
+    assert not impl._can_use_flashmla()
+    impl.pooled_flashmla_eligible = True
+    assert impl._can_use_flashmla()
+    monkeypatch.setattr(mla_v1, "flashmla_supports_band", lambda _: False)
+    assert not impl._can_use_flashmla()
+    monkeypatch.setattr(mla_v1, "get_flashmla_ops", lambda: None)
+    assert not impl._can_use_flashmla()

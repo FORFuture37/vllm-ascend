@@ -361,6 +361,13 @@ def test_partial_block_waits_for_later_chunk(worker):
     wait_for_completions(worker)
 
 
+def test_push_rejects_equal_size_pages_with_different_mla_order(worker):
+    name = "model.layers.0.attn"
+    worker.transfer_metadata = replace(worker.transfer_metadata, flashmla_layouts={name: "interleaved"})
+    with pytest.raises(ValueError, match="MLA layout mismatch"):
+        worker._compute_transfer_partition(name, remote_metadata(), (0, 0, 0))
+
+
 @pytest.mark.parametrize("trimmed", [False, True])
 def test_swa_is_final_chunk_only_and_pcp_replicated(worker, trimmed):
     spec = make_attention_spec(4)

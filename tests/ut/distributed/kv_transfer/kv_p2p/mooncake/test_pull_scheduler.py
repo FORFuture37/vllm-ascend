@@ -149,6 +149,18 @@ def test_sending_thread_merges_tp_private_and_pp_common_metadata() -> None:
     assert tp_metadata[1].te_rpc_port == 9001
 
 
+def test_flashmla_layout_must_match_across_replicas() -> None:
+    first = make_transfer_metadata(te_rpc_port=9000, local_ip="10.0.0.1", base_addrs=[[1000]])
+    second = make_transfer_metadata(te_rpc_port=9001, local_ip="10.0.0.2", base_addrs=[[2000]])
+    layouts = {first.layer_names[0]: "interleaved"}
+    first = replace(first, flashmla_layouts=layouts)
+    with pytest.raises(ValueError, match="flashmla_layouts"):
+        make_sending_thread({0: first, 1: second}, tp_size=2)
+    thread = make_sending_thread({0: first, 1: replace(second, flashmla_layouts=layouts)}, tp_size=2)
+    decoded = msgspec.msgpack.decode(thread.encoded_metadata, type=MooncakeTransferMetadataGroups)
+    assert decoded.metadata_by_pp_rank[0].flashmla_layouts == layouts
+
+
 def test_sending_thread_merges_layer_split_metadata_by_name() -> None:
     tp0 = make_transfer_metadata(
         layer_names=["layer.0", "layer.2"],

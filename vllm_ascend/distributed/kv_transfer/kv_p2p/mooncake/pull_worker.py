@@ -36,6 +36,7 @@ from vllm.v1.kv_cache_interface import (
     MLAAttentionSpec,
 )
 
+from vllm_ascend.core.flashmla_layout import validate_flashmla_peer
 from vllm_ascend.core.kv_cache_compat import SlidingWindowMLASpec
 from vllm_ascend.core.kv_cache_interface import AscendSFAIndexerCacheSpec
 from vllm_ascend.distributed.kv_transfer.kv_p2p.mooncake.base_worker import (
@@ -471,6 +472,7 @@ class MooncakePullRecvingThread(threading.Thread, MooncakeTransferAddressMixin):
                 if remote_layer_index is None:
                     continue
 
+                validate_flashmla_peer(self.local_metadata, pp_metadata, layer_name)
                 layer_pair = (local_layer_index, remote_layer_index)
                 layer_index_pairs.append(layer_pair)
                 matched_local_layer_indices.add(local_layer_index)

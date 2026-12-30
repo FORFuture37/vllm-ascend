@@ -12,6 +12,7 @@ from vllm.config import ParallelConfig, VllmConfig
 from vllm.logger import logger
 from vllm.v1.kv_cache_interface import KVCacheConfig
 
+from vllm_ascend.core.flashmla_layout import flashmla_namespace
 from vllm_ascend.distributed.kv_transfer.kv_pool.ascend_store.backend.base import (
     QOS_DEFAULT,
     QOS_VALUE_MAX,
@@ -394,6 +395,7 @@ class MemcacheBackend(Backend):
             else ""
         )
         namespace = with_mtp_layer_order_namespace(vllm_config, namespace)
+        namespace = flashmla_namespace(kv_cache_groups, namespace)
 
         def make_key(group: int, block_hash: str, head: int, stage: int) -> str:
             return make_full_key(model_name, group, block_hash, head, num_groups, stage, pp_size)

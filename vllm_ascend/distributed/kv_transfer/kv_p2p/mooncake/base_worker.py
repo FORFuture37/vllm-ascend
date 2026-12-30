@@ -34,6 +34,7 @@ from vllm.v1.kv_cache_interface import (
 )
 
 from vllm_ascend.ascend_config import get_ascend_config, init_ascend_config
+from vllm_ascend.core.flashmla_layout import flashmla_layout_id, validate_flashmla_binding
 from vllm_ascend.core.kv_cache_compat import SlidingWindowMLASpec
 from vllm_ascend.core.kv_cache_interface import AscendSFAIndexerCacheSpec
 from vllm_ascend.core.kv_cache_placement import map_kvpp_layers_to_owners
@@ -675,6 +676,7 @@ class MooncakeBaseConnectorWorker(MooncakeTransferAddressMixin):
         block_size_scales_per_layer: list[list[int]] = []
         indexer_replication_sizes: list[int] = []
         nhd_layers: list[str] = []
+        flashmla_layouts: dict[str, str] = {}
         configured_layer_names: set[str] = set()
         # Prefer the allocator's resolved layout over the environment requested at startup.
         layout = getattr(self.kv_cache_config, "kv_cache_layout", None)
@@ -714,6 +716,12 @@ class MooncakeBaseConnectorWorker(MooncakeTransferAddressMixin):
                 spec_index = self.layer_name_to_spec_index[layer_name]
                 spec = self.kv_cache_specs[spec_index]
                 caches = as_kv_cache_tensors(cache_or_caches)
+                if (layout_id := flashmla_layout_id(spec)) is not None:
+                    if self.kv_transfer_config.kv_connector_extra_config.get("use_layerwise"):
+                        if spec.dtype != torch.bfloat16 or spec.block_size != 128 or spec.num_kv_heads != 1:
+                            raise ValueError(f"Unsupported Push FlashMLA page for {layer_name}")
+                        validate_flashmla_binding(spec, caches, self.num_blocks, layer_name)
+                    flashmla_layouts[layer_name] = layout_id
                 transformed = executor is not None and executor.bind(layer_name, spec, caches, self.num_blocks)
                 if isinstance(spec, MambaSpec):
                     wire_spec = _persistent_mamba_transfer_spec(spec, self.vllm_config)
@@ -823,6 +831,7 @@ class MooncakeBaseConnectorWorker(MooncakeTransferAddressMixin):
             local_ip=self.side_channel_host,
             handshake_port=self.handshake_port,
             nhd_layers=tuple(nhd_layers),
+            flashmla_layouts=flashmla_layouts,
             kv_transforms=kv_transforms,
         )
         self.kv_cache_specs = transfer_specs

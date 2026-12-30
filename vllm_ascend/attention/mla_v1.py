@@ -81,6 +81,7 @@ from vllm_ascend.attention.utils import (
     wait_for_kv_layer_from_connector,
 )
 from vllm_ascend.compilation.updatable_graph import get_capture_resource, register_task
+from vllm_ascend.core.flashmla_layout import supports_pooled_flashmla
 from vllm_ascend.core.kv_cache_interface import AscendMLAAttentionSpec
 from vllm_ascend.device.device_config import get_ascend_device_type
 from vllm_ascend.device.device_op import DeviceOperator
@@ -1387,6 +1388,15 @@ class AscendMLAImpl(MLAAttentionImpl):
         if self.fa_quant_layer and not self.use_quant_flashmla:
             raise ValueError("Quantized MLA layers require QuantFlashMLA. Quantized FIA fallback is unsupported.")
         dflash_draft_window = kwargs.get("dflash_draft_window", False)
+        # Save the per-layer decision while the replicated draft tag is in scope.
+        self.pooled_flashmla_eligible = (
+            (self.is_draft_model or backends.model_tag == "dspark_head")
+            and getattr(self.speculative_config, "method", None) == "dspark"
+            and not (self.use_pcp or self.use_dcp or self.fa_quant_layer)
+            and self.dtype == torch.bfloat16
+            and self.kv_a_layernorm is not None
+            and supports_pooled_flashmla(self.vllm_config)
+        )
         self.use_flashmla: bool = self.use_quant_flashmla or self._can_use_flashmla(
             dflash_draft_window=dflash_draft_window
         )
@@ -1422,7 +1432,10 @@ class AscendMLAImpl(MLAAttentionImpl):
             and self.kv_lora_rank == FLASHMLA_V_DIM
             and self.qk_rope_head_dim == FLASHMLA_QK_DIM - FLASHMLA_V_DIM
             and not self.use_pcp
-            and use_component_major_mla_pd_layout(self.vllm_config)
+            and (
+                use_component_major_mla_pd_layout(self.vllm_config)
+                or getattr(self, "pooled_flashmla_eligible", False) is True
+            )
         )
 
     def _can_use_quant_flashmla(self) -> bool:
@@ -1440,6 +1453,8 @@ class AscendMLAImpl(MLAAttentionImpl):
         return self.num_heads * dcp_size in supported_heads and get_quant_flashmla_ops() is not None
 
     def _enable_flashmla_strided_kv_writer(self) -> bool:
+        if getattr(self, "pooled_flashmla_eligible", False) is True:
+            return self.use_flashmla
         return (
             self.use_flashmla
             # DSpARK can keep the target model config while building its draft.

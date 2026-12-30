@@ -830,7 +830,8 @@ def test_kimi_a3_multi_connector_allocation_checks_physical_pcp(monkeypatch, pcp
         get_layers.assert_not_called()
 
 
-def test_v2_flashmla_draft_cache_uses_selected_reader_with_sparse_target(monkeypatch):
+@pytest.mark.parametrize("pooled", [False, True])
+def test_v2_flashmla_draft_cache_uses_selected_reader_with_sparse_target(monkeypatch, pooled):
     layer_name = "draft.model.layers.0.self_attn.attn"
     target_config = SimpleNamespace(kv_transfer_config=None, sparse=True)
     layer = MLAAttention.__new__(MLAAttention)
@@ -839,6 +840,14 @@ def test_v2_flashmla_draft_cache_uses_selected_reader_with_sparse_target(monkeyp
     spec = AscendMLAAttentionSpec(block_size=128, num_kv_heads=1, head_size=576, dtype=torch.bfloat16)
     monkeypatch.setattr(attn_utils, "get_layers_from_vllm_config", lambda *_args: {layer_name: layer})
     monkeypatch.setattr(attn_utils, "enable_sfa", lambda config: config.sparse)
+    if pooled:
+        monkeypatch.setattr(attn_utils, "use_component_major_mla_pd_layout", lambda _: False)
+        spec = replace(spec, mla_cache_layout="token_interleaved")
+        assert not attn_utils._uses_single_raw_mla_cache(target_config, layer_name, spec)
+        layer.impl.pooled_flashmla_eligible = True
+        assert not attn_utils._uses_single_raw_mla_cache(
+            target_config, layer_name, replace(spec, mla_cache_layout="component_major")
+        )
     assert attn_utils._uses_single_raw_mla_cache(target_config, layer_name, spec)
     layer.impl.use_flashmla = False
     assert not attn_utils._uses_single_raw_mla_cache(target_config, layer_name, spec)

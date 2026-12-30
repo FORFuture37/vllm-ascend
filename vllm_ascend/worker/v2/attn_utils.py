@@ -800,7 +800,8 @@ def _uses_single_raw_mla_cache(
         return False
     if not kv_cache_spec.supports_single_raw_backing:
         return False
-    if not use_component_major_mla_pd_layout(vllm_config):
+    legacy_allowed = use_component_major_mla_pd_layout(vllm_config)
+    if not legacy_allowed and kv_cache_spec.mla_cache_layout != "token_interleaved":
         return False
 
     attn_layers = get_layers_from_vllm_config(vllm_config, AttentionLayerBase, [layer_name])
@@ -812,6 +813,10 @@ def _uses_single_raw_mla_cache(
     if getattr(attn_module, "indexer", None) is not None:
         return False
     impl = getattr(attn_module, "impl", None)
+    if not legacy_allowed and not (
+        getattr(impl, "pooled_flashmla_eligible", False) is True and getattr(impl, "use_flashmla", False) is True
+    ):
+        return False
     if getattr(impl, "use_pcp", False) or getattr(impl, "is_pcp_decode_sharded", False):
         # PCP gathers and sharded-decode writes still use the legacy
         # preprocessing contract. Keep their allocation compatible with it.

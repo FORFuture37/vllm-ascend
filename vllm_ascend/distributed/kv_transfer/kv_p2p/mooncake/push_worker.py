@@ -34,6 +34,7 @@ from zmq.constants import SocketOption, SocketType
 from zmq.error import Again, ZMQError
 from zmq.sugar.context import Context
 
+from vllm_ascend.core.flashmla_layout import validate_flashmla_peer
 from vllm_ascend.core.kv_cache_compat import SlidingWindowMLASpec
 from vllm_ascend.distributed.kv_transfer.kv_p2p.mooncake.base_worker import MooncakeBaseConnectorWorker
 from vllm_ascend.distributed.kv_transfer.kv_p2p.mooncake.metadata import (
@@ -614,6 +615,7 @@ class MooncakePushConnectorWorker(MooncakeBaseConnectorWorker):
         remote_index = pp.layer_name_to_index.get(layer_name)
         if remote_index is None:
             return None
+        validate_flashmla_peer(self.transfer_metadata, pp, layer_name)
         worker = pp.metadata_by_pcp_rank[rank[1]].metadata_by_tp_rank[rank[2]]
         if remote_index not in worker.layer_indices:
             return None
