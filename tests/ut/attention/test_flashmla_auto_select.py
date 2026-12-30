@@ -437,3 +437,17 @@ def test_pooled_draft_keeps_window_and_operator_checks(monkeypatch, flashmla_imp
     assert not impl._can_use_flashmla()
     monkeypatch.setattr(mla_v1, "get_flashmla_ops", lambda: None)
     assert not impl._can_use_flashmla()
+
+
+@pytest.mark.parametrize("blocked", ["use_pcp", "use_dcp", "fa_quant_layer"])
+def test_draft_writer_uses_layer_capabilities(monkeypatch, flashmla_impl, blocked):
+    impl = flashmla_impl
+    impl.is_draft_model = False
+    impl.use_dcp = False
+    impl.kv_a_layernorm = object()
+    monkeypatch.setattr(mla_v1, "is_replicated_draft_model_tag", lambda: False)
+    assert not impl._supports_draft_kv_writer()
+    monkeypatch.setattr(mla_v1, "is_replicated_draft_model_tag", lambda: True)
+    assert impl._supports_draft_kv_writer()
+    setattr(impl, blocked, True)
+    assert not impl._supports_draft_kv_writer()

@@ -2,7 +2,7 @@ pr: 29403
 entries:
   - category: bugfix
     text: >-
-      Replicated BF16 DSpARK drafts can now select FlashMLA automatically with
-      Mooncake V2 layerwise Push and AscendStore Memcache on TP4, PP1, DCP1,
-      prefill PCP2 and decode PCP1 with 128-token blocks. Upgrade both endpoints
-      together. Existing pooled prefixes are cold when the cache layout changes.
+      Compatible replicated BF16 MLA drafts can select FlashMLA with Mooncake V2
+      layerwise Push and AscendStore Memcache in either connector order.
+      Upgrade both endpoints together. A change in cache layout causes a cold
+      prefix cache.

@@ -43,6 +43,7 @@ from vllm_ascend.attention.context_parallel.common_cp import (
 )
 from vllm_ascend.attention.flashmla import (
     FLASHMLA_BAND_MASK_MODE,
+    FLASHMLA_BLOCK_SIZE,
     FLASHMLA_CAUSAL_MASK_MODE,
     FLASHMLA_NUM_KV_HEADS,
     FLASHMLA_QK_DIM,
@@ -212,7 +213,7 @@ class AscendMLABackend(AttentionBackend):
 
     @staticmethod
     def get_supported_kernel_block_sizes(kv_cache_spec=None) -> list[int]:
-        return [128]
+        return [FLASHMLA_BLOCK_SIZE]
 
 
 class AscendMLAAttention(MLAAttention):
@@ -1389,13 +1390,8 @@ class AscendMLAImpl(MLAAttentionImpl):
             raise ValueError("Quantized MLA layers require QuantFlashMLA. Quantized FIA fallback is unsupported.")
         dflash_draft_window = kwargs.get("dflash_draft_window", False)
         # Save the per-layer decision while the replicated draft tag is in scope.
-        self.pooled_flashmla_eligible = (
-            (self.is_draft_model or backends.model_tag == "dspark_head")
-            and getattr(self.speculative_config, "method", None) == "dspark"
-            and not (self.use_pcp or self.use_dcp or self.fa_quant_layer)
-            and self.dtype == torch.bfloat16
-            and self.kv_a_layernorm is not None
-            and supports_pooled_flashmla(self.vllm_config)
+        self.pooled_flashmla_eligible = self._supports_draft_kv_writer() and supports_pooled_flashmla(
+            self.vllm_config, kernel_block_size=FLASHMLA_BLOCK_SIZE
         )
         self.use_flashmla: bool = self.use_quant_flashmla or self._can_use_flashmla(
             dflash_draft_window=dflash_draft_window
@@ -1452,19 +1448,19 @@ class AscendMLAImpl(MLAAttentionImpl):
         dcp_size = config.parallel_config.decode_context_parallel_size
         return self.num_heads * dcp_size in supported_heads and get_quant_flashmla_ops() is not None
 
-    def _enable_flashmla_strided_kv_writer(self) -> bool:
-        if getattr(self, "pooled_flashmla_eligible", False) is True:
-            return self.use_flashmla
+    def _supports_draft_kv_writer(self) -> bool:
+        """The staging writer consumes local, unquantized NoPE and RoPE views."""
         return (
-            self.use_flashmla
-            # DSpARK can keep the target model config while building its draft.
-            and (self.is_draft_model or backends.model_tag == "dspark_head")
-            and getattr(self.speculative_config, "method", None) == "dspark"
-            and self.vllm_config.model_config.architecture in ("MistralLarge4ForCausalLM", "MistralLarge4DSparkModel")
+            (self.is_draft_model or is_replicated_draft_model_tag())
+            and not (self.use_pcp or self.use_dcp or self.fa_quant_layer)
             and self.dtype == torch.bfloat16
-            and not (self.use_pcp or self.use_dcp)
             and self.kv_a_layernorm is not None
         )
+
+    def _enable_flashmla_strided_kv_writer(self) -> bool:
+        if self.pooled_flashmla_eligible:
+            return self.use_flashmla
+        return self.use_flashmla and self.kv_a_proj_with_mqa is not None and self._supports_draft_kv_writer()
 
     def _can_use_flashmla(self, *, dflash_draft_window: bool = False) -> bool:
         config = self.vllm_config

@@ -395,7 +395,7 @@ class MemcacheBackend(Backend):
             else ""
         )
         namespace = with_mtp_layer_order_namespace(vllm_config, namespace)
-        namespace = flashmla_namespace(kv_cache_groups, namespace)
+        namespace = flashmla_namespace(kv_cache_config, namespace)
 
         def make_key(group: int, block_hash: str, head: int, stage: int) -> str:
             return make_full_key(model_name, group, block_hash, head, num_groups, stage, pp_size)

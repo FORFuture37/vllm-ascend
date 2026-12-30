@@ -716,11 +716,11 @@ class MooncakeBaseConnectorWorker(MooncakeTransferAddressMixin):
                 spec_index = self.layer_name_to_spec_index[layer_name]
                 spec = self.kv_cache_specs[spec_index]
                 caches = as_kv_cache_tensors(cache_or_caches)
-                if (layout_id := flashmla_layout_id(spec)) is not None:
+                if getattr(spec, "mla_cache_layout", None) == "token_interleaved":
                     if self.kv_transfer_config.kv_connector_extra_config.get("use_layerwise"):
-                        if spec.dtype != torch.bfloat16 or spec.block_size != 128 or spec.num_kv_heads != 1:
-                            raise ValueError(f"Unsupported Push FlashMLA page for {layer_name}")
                         validate_flashmla_binding(spec, caches, self.num_blocks, layer_name)
+                    layout_id = flashmla_layout_id(spec, kernel_block_size=caches[0].shape[1])
+                    assert layout_id is not None
                     flashmla_layouts[layer_name] = layout_id
                 transformed = executor is not None and executor.bind(layer_name, spec, caches, self.num_blocks)
                 if isinstance(spec, MambaSpec):
