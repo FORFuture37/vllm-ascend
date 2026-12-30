@@ -179,6 +179,26 @@ class AscendStoreConnector(KVConnectorBase_V1, SupportsHMA):
     shared_pool_enabled = False
 
     @classmethod
+    def supports_flashmla_pages(cls, vllm_config: VllmConfig) -> bool:
+        transfer = vllm_config.kv_transfer_config
+        assert transfer is not None
+        extra = transfer.kv_connector_extra_config
+        if "store_tp_size" in extra or "layerwise_num_shared_buffers" in extra:
+            return False
+        if transfer.kv_role == "kv_consumer" and (
+            extra.get("enable_lookup", False) is False and extra.get("save_decode_cache", False) is False
+        ):
+            # An inactive decode store never reads or publishes a page.
+            return True
+        if extra.get("use_layerwise") is not True:
+            return False
+        backend = get_backend_class(extra.get("backend", "mooncake"))
+        return (
+            getattr(backend, "layerwise_data_plane", None) is not None
+            and getattr(backend, "supports_layerwise_flashmla_pages", False) is True
+        )
+
+    @classmethod
     def supports_lookahead_block_hashes(cls, kv_transfer_config: KVTransferConfig) -> bool:
         extra_config = kv_transfer_config.kv_connector_extra_config
         return extra_config.get("backend", "mooncake").lower() in {

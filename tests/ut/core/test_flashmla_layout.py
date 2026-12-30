@@ -14,81 +14,38 @@ from vllm_ascend.core.flashmla_layout import (
 )
 
 
-def pool_config(producer=True):
-    role = "kv_producer" if producer else "kv_consumer"
-    children = [
-        dict(kv_connector="MooncakeConnectorV2", kv_role=role, kv_connector_extra_config={"use_layerwise": True}),
-        dict(
-            kv_connector="AscendStoreConnector",
-            kv_role=role,
-            kv_connector_extra_config={"backend": "memcache", "use_layerwise": producer},
-        ),
-    ]
-    return SimpleNamespace(
-        kv_transfer_config=SimpleNamespace(
-            kv_role=role, kv_connector="MultiConnector", kv_connector_extra_config={"connectors": children}
-        ),
-        parallel_config=SimpleNamespace(
-            pipeline_parallel_size=1,
-            decode_context_parallel_size=1,
-            tensor_parallel_size=4,
-            prefill_context_parallel_size=2 if producer else 1,
-        ),
+class PageConnector:
+    @classmethod
+    def supports_flashmla_pages(cls, config):
+        return config.kv_transfer_config.supported
+
+
+@pytest.mark.parametrize("block_size", [128, 256, 384])
+@pytest.mark.parametrize("supported", [True, False, None, "yes"])
+def test_admission_uses_resolved_class(monkeypatch, block_size, supported):
+    from vllm_ascend.core import flashmla_layout
+
+    transfer = SimpleNamespace(supported=supported)
+    config = SimpleNamespace(
+        kv_transfer_config=transfer,
         additional_config={},
-        cache_config=SimpleNamespace(block_size=128),
+        cache_config=SimpleNamespace(block_size=block_size),
     )
-
-
-@pytest.mark.parametrize("producer", [True, False])
-def test_push_pool_admission(producer):
-    config = pool_config(producer)
-    assert supports_pooled_flashmla(config, kernel_block_size=128)
-    children = config.kv_transfer_config.kv_connector_extra_config["connectors"]
-    children.reverse()
-    assert supports_pooled_flashmla(config, kernel_block_size=128)
-    children.pop()
+    monkeypatch.setattr(flashmla_layout, "_resolve_connector", lambda cfg: PageConnector if cfg is transfer else object)
+    assert supports_pooled_flashmla(config, kernel_block_size=128) is (supported is True)
+    monkeypatch.setattr(flashmla_layout, "_resolve_connector", lambda cfg: object)
     assert not supports_pooled_flashmla(config, kernel_block_size=128)
 
 
 @pytest.mark.parametrize(
-    "index, change",
-    [
-        (0, {"use_layerwise": False}),
-        (0, {"kv_transform": "compress"}),
-        (1, {"backend": "mooncake"}),
-        (1, {"use_layerwise": False}),
-        (1, {"layerwise_num_shared_buffers": 2}),
-        (1, {"save_decode_cache": True}),
-    ],
+    "size,dtype,kvpp", [(64, "auto", False), (192, "auto", False), (128, "fp8", False), (128, "auto", True)]
 )
-def test_unsupported_child_falls_back(index, change):
-    config = pool_config()
-    children = config.kv_transfer_config.kv_connector_extra_config["connectors"]
-    children[index]["kv_connector_extra_config"].update(change)
-    assert not supports_pooled_flashmla(config, kernel_block_size=128)
-
-
-@pytest.mark.parametrize("block_size", [128, 256, 384])
-def test_admission_needs_no_model_or_parallel_whitelist(block_size):
-    config = pool_config()
-    del config.parallel_config
-    config.cache_config.block_size = block_size
-    assert supports_pooled_flashmla(config, kernel_block_size=128)
-
-
-def test_non_native_or_incompatible_cache_falls_back():
-    config = pool_config()
-    config.kv_transfer_config.kv_connector_module_path = "custom"
-    assert not supports_pooled_flashmla(config, kernel_block_size=128)
-    config = pool_config()
-    children = config.kv_transfer_config.kv_connector_extra_config["connectors"]
-    children[1] = children[0]
-    assert not supports_pooled_flashmla(config, kernel_block_size=128)
-    config = pool_config()
-    config.cache_config.cache_dtype = "fp8"
-    assert not supports_pooled_flashmla(config, kernel_block_size=128)
-    config = pool_config()
-    config.cache_config.block_size = 64
+def test_incompatible_cache_falls_back_before_resolving_connector(size, dtype, kvpp):
+    config = SimpleNamespace(
+        kv_transfer_config=object(),
+        additional_config={"enable_kvpp": kvpp},
+        cache_config=SimpleNamespace(block_size=size, cache_dtype=dtype),
+    )
     assert not supports_pooled_flashmla(config, kernel_block_size=128)
 
 

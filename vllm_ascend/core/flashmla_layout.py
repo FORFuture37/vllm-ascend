@@ -7,52 +7,31 @@ import json
 from typing import Any
 
 
+def connector_supports_flashmla(connector: type, config: Any) -> bool:
+    """Opt in only when the connector preserves token order and isolates incompatible pages."""
+    check = getattr(connector, "supports_flashmla_pages", None)
+    return callable(check) and check(config) is True
+
+
 def supports_pooled_flashmla(config: Any, *, kernel_block_size: int) -> bool:
-    """Check the raw-page capabilities of both children without changing their priority."""
+    """Ask the configured connector without constructing workers or opening a store."""
     transfer = getattr(config, "kv_transfer_config", None)
-    if getattr(transfer, "kv_connector", None) != "MultiConnector":
+    if (
+        transfer is None
+        or config.cache_config.block_size <= 0
+        or config.cache_config.block_size % kernel_block_size
+        or getattr(config.cache_config, "cache_dtype", "auto") not in ("auto", "bfloat16")
+        or (config.additional_config or {}).get("enable_kvpp", False)
+    ):
         return False
-    role = getattr(transfer, "kv_role", None)
-    if role not in ("kv_producer", "kv_consumer") or getattr(transfer, "kv_connector_module_path", None) is not None:
-        return False
-    producer = role == "kv_producer"
-    extra = transfer.kv_connector_extra_config
-    children = extra.get("connectors") if isinstance(extra, dict) else None
-    if not isinstance(children, list):
-        return False
-    options = {}
-    for child in children:
-        if not isinstance(child, dict):
-            return False
-        name = child.get("kv_connector")
-        params = child.get("kv_connector_extra_config", {})
-        if (
-            name not in ("MooncakeConnectorV2", "AscendStoreConnector")
-            or name in options
-            or child.get("kv_role") != role
-            or child.get("kv_connector_module_path") is not None
-            or not isinstance(params, dict)
-        ):
-            return False
-        options[name] = params
-    if len(options) != 2:
-        return False
-    pd = options["MooncakeConnectorV2"]
-    store = options["AscendStoreConnector"]
-    return (
-        pd.get("use_layerwise") is True
-        and pd.get("kv_transform") is None
-        and store.get("backend") == "memcache"
-        and store.get("use_layerwise", False) is producer
-        and store.get("enable_lookup", producer) is producer
-        and store.get("save_decode_cache", False) is False
-        and "store_tp_size" not in store
-        and "layerwise_num_shared_buffers" not in store
-        and config.cache_config.block_size > 0
-        and config.cache_config.block_size % kernel_block_size == 0
-        and getattr(config.cache_config, "cache_dtype", "auto") in ("auto", "bfloat16")
-        and not config.additional_config.get("enable_kvpp", False)
-    )
+
+    return connector_supports_flashmla(_resolve_connector(transfer), config)
+
+
+def _resolve_connector(transfer: Any) -> type:
+    from vllm.distributed.kv_transfer.kv_connector.factory import KVConnectorFactory
+
+    return KVConnectorFactory.get_connector_class(transfer)
 
 
 def flashmla_layout_id(spec: Any, *, kernel_block_size: int | None = None) -> str | None:

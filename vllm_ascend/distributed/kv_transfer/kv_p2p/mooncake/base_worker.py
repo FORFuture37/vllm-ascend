@@ -717,7 +717,7 @@ class MooncakeBaseConnectorWorker(MooncakeTransferAddressMixin):
                 spec = self.kv_cache_specs[spec_index]
                 caches = as_kv_cache_tensors(cache_or_caches)
                 if getattr(spec, "mla_cache_layout", None) == "token_interleaved":
-                    if self.kv_transfer_config.kv_connector_extra_config.get("use_layerwise"):
+                    if spec.dtype == torch.bfloat16:
                         validate_flashmla_binding(spec, caches, self.num_blocks, layer_name)
                     layout_id = flashmla_layout_id(spec, kernel_block_size=caches[0].shape[1])
                     assert layout_id is not None

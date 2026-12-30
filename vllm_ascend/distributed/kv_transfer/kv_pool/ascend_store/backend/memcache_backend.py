@@ -350,6 +350,7 @@ def _call_with_session_placement(session_ids: list[str], func: Callable[..., Any
 
 
 class MemcacheBackend(Backend):
+    supports_layerwise_flashmla_pages = True
     layerwise_data_plane = "gva"
     resident_only = False
 

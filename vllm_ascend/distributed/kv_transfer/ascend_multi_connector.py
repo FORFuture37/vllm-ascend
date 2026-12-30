@@ -78,6 +78,15 @@ def _normalize_hisparse_metrics(data: dict[str, Any]) -> None:
 class AscendMultiConnector(MultiConnector, SupportsHMA):
     _async_restore_source: "HiSparseConnector | None" = None
 
+    @classmethod
+    def supports_flashmla_pages(cls, vllm_config: "VllmConfig") -> bool:
+        from vllm_ascend.core.flashmla_layout import connector_supports_flashmla
+
+        # Resolve the same child classes and inherited options used at construction.
+        # Every child sees the same tensor, even if it is not the lookup provider.
+        children = cls._get_connector_classes_and_configs(vllm_config)
+        return bool(children) and all(connector_supports_flashmla(child, cfg) for child, cfg in children)
+
     @property
     def supports_divergent_local_hybrid_hits(self) -> bool:
         if self._kv_transfer_config.kv_role != "kv_consumer":

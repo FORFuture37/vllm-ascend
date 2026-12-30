@@ -23,10 +23,10 @@ from vllm_ascend.distributed.kv_transfer.kv_pool.ascend_store.backend.mooncake_b
 
 
 class TestBoundLayerwiseKeys(unittest.TestCase):
-    def test_memcache_layout_isolates_lookup_publication_and_partial_saves(self):
+    def test_flashmla_layout_isolates_lookup_publication_and_partial_saves(self):
         from vllm_ascend.core.kv_cache_interface import AscendMLAAttentionSpec
 
-        def keys(layout):
+        def keys(layout, backend):
             spec = AscendMLAAttentionSpec(
                 block_size=128,
                 num_kv_heads=1,
@@ -38,14 +38,16 @@ class TestBoundLayerwiseKeys(unittest.TestCase):
             )
             cache = self.make_cache_config(1)
             cache.kv_cache_groups[0] = self.make_group(["draft"], spec)
-            builder = self.bind_keys(MemcacheBackend, tp=4, pcp=2, cache=cache)
+            builder = self.bind_keys(backend, tp=4, pcp=2, cache=cache)
             full = builder.make_full_key(0, "hash", 0, 0, 0)
             self.assertEqual(set(builder.make_hit_check_keys(0, "hash", 1)), {full})
             return full, builder.make_partial_key("model", "req", 0, 0, 63, 0)
 
-        fia, flash = keys("component_major"), keys("token_interleaved")
-        self.assertNotEqual(fia[0], flash[0])
-        self.assertNotEqual(fia[1], flash[1])
+        for backend in (MemcacheBackend, MooncakeBackend):
+            with self.subTest(backend=backend.__name__):
+                fia, flash = keys("component_major", backend), keys("token_interleaved", backend)
+                self.assertNotEqual(fia[0], flash[0])
+                self.assertNotEqual(fia[1], flash[1])
 
     def test_attention_keys_share_pcp_replicas(self):
         for pp_size in (1, 2):

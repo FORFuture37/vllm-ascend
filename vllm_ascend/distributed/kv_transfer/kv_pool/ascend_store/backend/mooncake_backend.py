@@ -17,6 +17,7 @@ from vllm.utils.network_utils import get_ip
 from vllm.v1.kv_cache_interface import KVCacheConfig
 
 from vllm_ascend.ascend_config import get_ascend_config
+from vllm_ascend.core.flashmla_layout import flashmla_namespace
 from vllm_ascend.distributed.kv_transfer.kv_pool.ascend_store.backend import mooncake_layerwise
 from vllm_ascend.distributed.kv_transfer.kv_pool.ascend_store.backend.base import (
     QOS_DEFAULT,
@@ -308,6 +309,7 @@ def _inject_store_qos(extra_config: dict[str, Any] | None) -> None:
 
 
 class MooncakeBackend(Backend):
+    supports_layerwise_flashmla_pages = True
     layerwise_data_plane: str | None = "block_key"
     LAYERWISE_SEND_FENCE_BACKLOG = 8
 
@@ -367,6 +369,9 @@ class MooncakeBackend(Backend):
         else:
             namespace = mooncake_layerwise.layerwise_topology_namespace(vllm_config, kv_cache_config)
         namespace = with_mtp_layer_order_namespace(vllm_config, namespace)
+        # Keep the topology namespace intact: hybrid_layout_id uses its
+        # presence to decide whether layer membership is stage-local.
+        page_namespace = flashmla_namespace(kv_cache_config, "")
         pcp_sharded_group_ids = get_sharded_mamba_group_ids(kv_cache_config)
         if pp_size > 1:
             logger.info(
@@ -396,14 +401,26 @@ class MooncakeBackend(Backend):
                 )
 
             return LayerwiseKeyBuilder(
-                make_key, pp_size, pcp_size, pcp_sharded_group_ids, dcp_size, owner_stages=owner_stages
+                make_key,
+                pp_size,
+                pcp_size,
+                pcp_sharded_group_ids,
+                dcp_size,
+                namespace=page_namespace,
+                owner_stages=owner_stages,
             )
 
         def make_single_group_key(group: int, block_hash: str, head: int, stage: int) -> str:
             return mooncake_layerwise.make_block_key(model_name, block_hash, head, namespace=namespace, pp_rank=stage)
 
         return LayerwiseKeyBuilder(
-            make_single_group_key, pp_size, pcp_size, pcp_sharded_group_ids, dcp_size, owner_stages=owner_stages
+            make_single_group_key,
+            pp_size,
+            pcp_size,
+            pcp_sharded_group_ids,
+            dcp_size,
+            namespace=page_namespace,
+            owner_stages=owner_stages,
         )
 
     @classmethod

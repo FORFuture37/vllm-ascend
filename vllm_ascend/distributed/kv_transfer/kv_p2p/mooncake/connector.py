@@ -74,6 +74,19 @@ def _uses_memfabric(transfer: KVTransferConfig) -> bool:
 class MooncakeBaseConnector(MooncakeKVCacheMixin, KVConnectorBase_V1, SupportsHMA):
     """Common facade for the Mooncake scheduler and worker implementations."""
 
+    @classmethod
+    def supports_flashmla_pages(cls, vllm_config: VllmConfig) -> bool:
+        # Both raw Push and Pull exchange per-layer layout IDs. Transformed
+        # payloads require their own agreement on the wire representation.
+        transfer = vllm_config.kv_transfer_config
+        assert transfer is not None
+        extra = transfer.kv_connector_extra_config or {}
+        return (
+            transfer.kv_role in ("kv_producer", "kv_consumer")
+            and type(extra.get("use_layerwise", False)) is bool
+            and extra.get("kv_transform") is None
+        )
+
     @property
     def supports_divergent_local_hybrid_hits(self) -> bool:
         return True

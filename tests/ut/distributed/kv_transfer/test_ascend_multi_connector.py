@@ -1202,3 +1202,50 @@ def test_decode_capacity_store_failure_does_not_skip_other_children(fail_init):
         pd.return_value.shutdown.assert_not_called()
     else:
         pd.return_value.shutdown.assert_called_once_with()
+
+
+@pytest.mark.parametrize("push", [False, True])
+@pytest.mark.parametrize("backend", ["memcache", "mooncake"])
+def test_flashmla_checks_each_resolved_child(monkeypatch, push, backend):
+    from vllm_ascend.distributed.kv_transfer.kv_p2p.mooncake.connector import (
+        MooncakePullConnector,
+        MooncakePushConnector,
+    )
+    from vllm_ascend.distributed.kv_transfer.kv_pool.ascend_store.ascend_store_connector import AscendStoreConnector
+
+    def config(**options):
+        return SimpleNamespace(
+            kv_transfer_config=SimpleNamespace(kv_role="kv_producer", kv_connector_extra_config=options)
+        )
+
+    pd = (MooncakePushConnector if push else MooncakePullConnector, config(use_layerwise=push))
+    store = (AscendStoreConnector, config(backend=backend, use_layerwise=True))
+    children = []
+    monkeypatch.setattr(AscendMultiConnector, "_get_connector_classes_and_configs", lambda _: children)
+    assert not AscendMultiConnector.supports_flashmla_pages(config())
+    for combination in ([pd], [store], [pd, store], [store, pd], [pd, store, pd]):
+        children[:] = combination
+        assert AscendMultiConnector.supports_flashmla_pages(config())
+    children.append((object, config()))
+    assert not AscendMultiConnector.supports_flashmla_pages(config())
+    children[:] = [pd, store]
+    pd[1].kv_transfer_config.kv_connector_extra_config["kv_transform"] = "compress"
+    assert not AscendMultiConnector.supports_flashmla_pages(config())
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"use_layerwise": False},
+        {"backend": "unknown"},
+        {"backend": "mooncake_memfabric"},
+        {"store_tp_size": 1},
+        {"layerwise_num_shared_buffers": 2},
+    ],
+)
+def test_flashmla_store_rejects_unprotected_paths(extra):
+    from vllm_ascend.distributed.kv_transfer.kv_pool.ascend_store.ascend_store_connector import AscendStoreConnector
+
+    options = {"backend": "memcache", "use_layerwise": True, **extra}
+    transfer = SimpleNamespace(kv_role="kv_producer", kv_connector_extra_config=options)
+    assert not AscendStoreConnector.supports_flashmla_pages(SimpleNamespace(kv_transfer_config=transfer))

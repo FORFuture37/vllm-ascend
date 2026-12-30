@@ -23,6 +23,10 @@ if TYPE_CHECKING:
 class MooncakeSFACompatibleConnector(MooncakePullConnector):
     """Keep the V2 config name while isolating optional SFA policy."""
 
+    @classmethod
+    def supports_flashmla_pages(cls, vllm_config: VllmConfig) -> bool:
+        return not cls._uses_sparse_offload(vllm_config) and super().supports_flashmla_pages(vllm_config)
+
     def __new__(
         cls,
         vllm_config: VllmConfig,

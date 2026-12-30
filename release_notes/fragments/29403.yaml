@@ -2,7 +2,7 @@ pr: 29403
 entries:
   - category: bugfix
     text: >-
-      Compatible replicated BF16 MLA drafts can select FlashMLA with Mooncake V2
-      layerwise Push and AscendStore Memcache in either connector order.
-      Upgrade both endpoints together. A change in cache layout causes a cold
-      prefix cache.
+      Compatible replicated BF16 MLA drafts can use FlashMLA when all configured
+      connectors support its page layout, including Mooncake Push or Pull and
+      layerwise AscendStore with Memcache or Mooncake. Upgrade both endpoints
+      together. A layout change causes a cold prefix cache.
